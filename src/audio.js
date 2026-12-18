@@ -14,7 +14,7 @@ export class Speaker {
   stop(){for(const s of this.sources){try{s.stop();}catch{}}this.sources.clear();this.end=this.ctx.currentTime;}
   async drain(){while(this.sources.size)await new Promise(r=>setTimeout(r,40));}
 }
-export async function capture(audio,stopped){
+export async function capture(audio,stopped,{rate=16000,maxMs=19500,minMs=30}={}){
   const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});
   let rec, timer;
   try{
@@ -28,13 +28,13 @@ export async function capture(audio,stopped){
     });
     if(!rec) return await output;
     const stop=()=>{if(rec.state!=='inactive')rec.stop();stream.getTracks().forEach(track=>track.stop());};
-    stopped(stop);timer=setTimeout(stop,19500);
+    stopped(stop);timer=setTimeout(stop,maxMs);
     const file=await output;
     if(!file.size) throw Error('音声がありません。');
     const decoded=await audio.decodeAudioData(await file.arrayBuffer());
-    const n=Math.min(320000,Math.floor(decoded.duration*16000));
-    if(n<480) throw Error('録音が短すぎます。');
-    const resampler=new OfflineAudioContext(1,n,16000);
+    const n=Math.min(Math.floor(maxMs*rate/1000),Math.floor(decoded.duration*rate));
+    if(n<Math.ceil(minMs*rate/1000)) throw Error('録音が短すぎます。');
+    const resampler=new OfflineAudioContext(1,n,rate);
     const src=resampler.createBufferSource();src.buffer=decoded;src.connect(resampler.destination);src.start();
     const mono=(await resampler.startRendering()).getChannelData(0);
     let power=0;for(const sample of mono)power+=sample*sample;
