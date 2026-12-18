@@ -39,3 +39,15 @@ test('Haas TDT advances when duration or blank stalls; bad output fails',async()
   assert.equal(await decodeTdt(2,vocab,async()=>0,async()=>[3072,0]),'');
   await assert.rejects(decodeTdt(2,vocab,async()=>0,async()=>[9999,-1]),/出力/);
 });
+
+test('general conversation and custom instructions replace the astronomy role',()=>{
+  assert.match(messages([],'質問',{mode:'general'})[0].content,/話題を限定せず/);
+  assert.doesNotMatch(messages([],'質問',{mode:'general'})[0].content,/星空ガイド/);
+  assert.deepEqual(messages([],'質問',{mode:'custom',instruction:'  あなたは旅行案内人です。  '})[0],{role:'system',content:'あなたは旅行案内人です。'});
+  assert.match(messages([],'質問',{mode:'custom',instruction:'  '})[0].content,/話題を限定せず/);
+  assert.equal(messages([],'質問',{mode:'custom',instruction:'庭'.repeat(300)})[0].content.length,240);
+});
+test('mobile prompts retain one prior turn for the smaller context window',()=>{
+  const turns=[{question:'q1',answer:'a1'},{question:'q2',answer:'a2'}];
+  assert.deepEqual(messages(turns,'q3',{mode:'general'},{short:true}).slice(1).map(x=>x.content),['q2','a2','q3']);
+});

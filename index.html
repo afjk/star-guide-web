@@ -14,6 +14,20 @@
 <p class="quiet">自分の声、または本人の許可がある声を録音してください。約3〜8秒。元の録音は保存せず、声の特徴だけをこのブラウザに保存します。</p>
 <p id="voice-status" class="quiet" role="status">声を試聴・登録するには、先に読み上げモデルを読み込んでください。</p>
 </section>
+<section class="panel" aria-label="会話モード">
+<div class="row"><h2>AIへの指示</h2><span id="conversation-active" class="pill">星空ガイド</span></div>
+<form id="conversation-settings">
+<label for="conversation-mode">話し相手</label>
+<select id="conversation-mode"><option value="stars">星空ガイド</option><option value="general">自由な会話</option><option value="custom">自分で指示する</option></select>
+<div id="custom-instructions" hidden>
+<label for="conversation-instruction">役割や話し方</label>
+<textarea id="conversation-instruction" rows="3" placeholder="例：あなたは旅先の案内人です。地元のおすすめを短く、親しみやすく教えてください。"></textarea>
+<small id="instruction-count" class="quiet"></small>
+</div>
+<button id="apply-conversation" type="submit">適用</button>
+</form>
+<p id="conversation-setting-status" class="quiet" role="status">適用すると、次の質問から新しい指示で会話します。指示はこのブラウザ内だけに保存します。</p>
+</section>
 <section class="panel"><div class="row"><h2>会話</h2><button id="clear" class="quiet-button">履歴を消す</button></div>
 <div id="conversation" role="log" aria-label="会話履歴"><p class="quiet" id="empty">例えば「冬の星座で見つけやすいのは？」</p></div>
 <form id="ask"><label for="question" class="sr">質問</label><input id="question" maxlength="160" required placeholder="質問を入力…" autocomplete="off"><button id="send" type="submit" disabled>送る</button></form>

@@ -6,7 +6,7 @@ import {MODELS} from './irodori/models.ts';
 import {LLMS,PRESET_VOICES,REFERENCE_RATE,VOICE_SAMPLE} from './catalog.js';
 import {compatibleVoice,voiceInput,voicesRequest} from './voice-store.js';
 import {Speaker,capture} from './audio.js';
-import {messages,Sentences,boundedThreads} from './conversation.js';
+import {messages,Sentences,boundedThreads,profile,MODES,INSTRUCTION_LIMIT} from './conversation.js';
 const $=id=>document.getElementById(id);
 const sessionRead=key=>{try{return sessionStorage.getItem(key);}catch{return null;}};
 const sessionMark=(key,value)=>{try{if(value)sessionStorage.setItem(key,'1');else sessionStorage.removeItem(key);}catch{}};
@@ -46,6 +46,41 @@ const voiceStatus=msg=>{$('voice-status').textContent=msg;};
 const preference=(key,value)=>{
   try{return value===undefined?localStorage.getItem('star-guide:'+key):localStorage.setItem('star-guide:'+key,value);}
   catch{return null;}
+};
+const readProfile=()=>{try{return profile(JSON.parse(preference('conversation')));}catch{return profile();}};
+let conversationProfile=readProfile();
+$('conversation-mode').value=conversationProfile.mode;
+$('conversation-instruction').maxLength=INSTRUCTION_LIMIT;
+$('conversation-instruction').value=conversationProfile.instruction;
+const showConversationProfile=()=>{
+  const custom=$('conversation-mode').value==='custom';
+  $('custom-instructions').hidden=!custom;
+  $('conversation-instruction').required=custom;
+  $('instruction-count').textContent=$('conversation-instruction').value.length+' / '+INSTRUCTION_LIMIT+'文字';
+  $('conversation-active').textContent=MODES[conversationProfile.mode].label;
+  const p=$('empty');if(p)p.textContent=MODES[conversationProfile.mode].example;
+};
+showConversationProfile();
+$('conversation-mode').onchange=showConversationProfile;
+$('conversation-instruction').oninput=showConversationProfile;
+$('conversation-settings').onsubmit=e=>{
+  e.preventDefault();
+  if($('apply-conversation').disabled)return;
+  const next=profile({mode:$('conversation-mode').value,instruction:$('conversation-instruction').value});
+  if(next.mode!==$('conversation-mode').value)return;
+  const changed=next.mode!==conversationProfile.mode||(next.mode==='custom'&&next.instruction!==conversationProfile.instruction);
+  conversationProfile=next;
+  preference('conversation',JSON.stringify(next));
+  if(changed){
+    history=[];
+    if($('conversation').querySelector('.message')){
+      const divider=document.createElement('p');divider.className='quiet conversation-divider';
+      divider.textContent='ここから：'+MODES[next.mode].label+'（新しい会話）';
+      $('conversation').append(divider);$('conversation').scrollTop=$('conversation').scrollHeight;
+    }
+  }
+  showConversationProfile();
+  $('conversation-setting-status').textContent='「'+MODES[next.mode].label+'」を適用しました。次の質問から使います。';
 };
 function options(el,entries,selected){
   el.replaceChildren(...entries.map(({id,name})=>new Option(name,id)));
@@ -116,7 +151,7 @@ function sync(){
   }
   $('q-current').textContent=qReady?'使用中：'+qName:'未読み込み';
   $('t-current').textContent=tts.info?'使用中：'+tName:'未読み込み';
-  for(const id of ['voice-choice','voice-name'])$(id).disabled=active;
+  for(const id of ['voice-choice','voice-name','conversation-mode','conversation-instruction','apply-conversation'])$(id).disabled=active;
   for(const [id,busy] of [['q',qBusy],['t',tBusy]]){
     const blocked=active||busy||((startup.mobile||startup.recovery)&&anyLoading);
     $(id+'-model').disabled=blocked;
@@ -235,7 +270,7 @@ function aLoad(){
 function line(role,body){
   $('empty')?.remove();
   const p=document.createElement('p');p.className='message '+role;
-  const title=document.createElement('strong');title.textContent=role==='you'?'あなた':'星空ガイド';
+  const title=document.createElement('strong');title.textContent=role==='you'?'あなた':conversationProfile.mode==='stars'?'星空ガイド':'AI';
   const value=document.createElement('span');value.textContent=body;
   p.append(title,value);$('conversation').append(p);$('conversation').scrollTop=$('conversation').scrollHeight;
   return value;
@@ -272,7 +307,7 @@ async function speak(question,started,asrMs){
         if(!ctrl.signal.aborted)rememberPreset(chosen,result);
       }).catch(e=>{if(!ctrl.signal.aborted)ttsError=e;});
     });
-    await llm.createChatCompletion({messages:messages(history,question),max_tokens:96,temperature:0.7,top_p:0.8,
+    await llm.createChatCompletion({messages:messages(history,question,conversationProfile,{short:startup.mobile}),max_tokens:96,temperature:0.7,top_p:0.8,
       chat_template_kwargs:{enable_thinking:false},abortSignal:ctrl.signal,stream:true,onData:chunk=>{
         const delta=chunk.choices?.[0]?.delta?.content;
         if(!delta||ctrl.signal.aborted)return;
@@ -376,7 +411,7 @@ $('q-file').onchange=e=>{const f=e.target.files[0];if(f){manual.add('q');chosenF
 $('t-file').onchange=e=>{const f=e.target.files[0];if(f){manual.add('t');chosenFiles.set('t',f);void tLoad(f);}e.target.value='';};
 $('ask').onsubmit=e=>{e.preventDefault();const q=$('question').value.trim();if(!q||$('send').disabled)return;$('question').value='';void speak(q,performance.now());};
 $('stop').onclick=()=>{turn?.abort();sync();};
-$('clear').onclick=()=>{history=[];const node=document.createElement('p');node.id='empty';node.className='quiet';node.textContent='例えば「冬の星座で見つけやすいのは？」';$('conversation').replaceChildren(node);resetTimes();};
+$('clear').onclick=()=>{history=[];const node=document.createElement('p');node.id='empty';node.className='quiet';node.textContent=MODES[conversationProfile.mode].example;$('conversation').replaceChildren(node);resetTimes();};
 $('mic').onclick=async()=>{
   if(recordStop){recordStop();recordStop=undefined;sync();return;}
   if($('mic').disabled||recording||lock||turn)return;
