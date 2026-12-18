@@ -1,3 +1,4 @@
+import {ModelLoads} from './model-loads.js';
 import {MODEL_DIR,VERIFIED} from './irodori/worker/protocol.ts';
 import {Engine,canThread} from './irodori/engine.ts';
 import {MODELS} from './irodori/models.ts';
@@ -7,16 +8,19 @@ import {Speaker,capture} from './audio.js';
 import {messages,Sentences,boundedThreads} from './conversation.js';
 const $=id=>document.getElementById(id);
 // Pages cannot set COOP/COEP itself. Upgrade only this project's scope.
+let willReload=false, isolationReady=Promise.resolve();
 if (!crossOriginIsolated && navigator.serviceWorker && !sessionStorage.getItem('star-coi-attempt')) {
+  let settleIsolation;
+  isolationReady=new Promise(resolve=>{settleIsolation=resolve;setTimeout(resolve,1500);});
   const reload = () => {
     if (sessionStorage.getItem('star-coi-attempt')) return;
     sessionStorage.setItem('star-coi-attempt','1');
-    location.reload();
+    willReload=true;settleIsolation();location.reload();
   };
   navigator.serviceWorker.addEventListener('controllerchange',reload,{once:true});
   navigator.serviceWorker.register(import.meta.env.BASE_URL+'isolate.js').then(()=>{
     if (navigator.serviceWorker.controller) reload();
-  }).catch(()=>{});
+  }).catch(()=>settleIsolation());
 }
 const threads=boundedThreads(canThread(),navigator.hardwareConcurrency);
 const status=(msg)=>{$('status').textContent=msg;};
@@ -56,108 +60,145 @@ void voicesRequest('readonly',store=>store.getAll()).then(rows=>{
   savedVoices=rows.filter(v=>typeof v.id==='string'&&typeof v.name==='string').sort((a,b)=>a.created-b.created);
   voiceStoreReady=true;renderVoices(preference('voice'));announceVoice();sync();
 }).catch(()=>{voiceStatus('このブラウザでは録音した声を保存できません。合成ボイスは利用できます。');sync();});
-const fileIds=['q-file','t-file'];
+const loads=new ModelLoads(sync);
+const manual=new Set();
 const voiceOut=()=>$('voice-out').checked;
 function sync(){
   const active=Boolean(turn)||recording||lock;
+  const qBusy=Boolean(loads.get('q')?.running);
+  const tBusy=Boolean(loads.get('t')?.running);
+  const aBusy=Boolean(loads.get('a')?.running);
   const saved=savedVoices.find(v=>v.id===$('voice-choice').value);
   const voiceMismatch=voiceOut()&&Boolean(tts.info)&&Boolean(saved)&&!compatibleVoice(saved,tts.info);
   $('send').disabled=active||!qReady||(voiceOut()&&!tts.info)||voiceMismatch;
   const missing=[!qReady?'返答生成':null,voiceOut()&&!tts.info?'読み上げ':null].filter(Boolean);
   const canCapture=window.isSecureContext&&typeof navigator.mediaDevices?.getUserMedia==='function';
-  $('mic').disabled=recording ? !recordStop : active||missing.length>0||voiceMismatch||!canCapture;
+  $('mic').disabled=recording ? !recordStop : active||missing.length>0||!aReady||voiceMismatch||!canCapture;
   $('mic-hint').textContent=recording||active?'':!canCapture
     ? 'マイクを使うには、ChromeなどでHTTPSの公開ページを開いてください。'
     : missing.length?'マイクを使うには、先に「'+missing.join('」「')+'」を読み込んでください。'
     : voiceMismatch?'この読み上げモデルに対応する声を選ぶか、読み上げをオフにしてください。'
-    : aReady?'':'初回は「マイクで話す」を押すと、日本語音声認識を読み込みます。';
+    : aReady?'':aBusy?'日本語音声認識を読み込み中です。':'音声入力には日本語音声認識を読み込んでください。';
   $('mic').textContent=recording?'録音を終了':'マイクで話す';
   $('stop').disabled=!turn||turn.signal.aborted;
   $('clear').disabled=active;
   $('voice-out').disabled=active;
   const qDone=qReady&&qLoaded===$('q-model').value;
   const tDone=Boolean(tts.info)&&tLoaded===$('t-model').value;
-  $('load-q').disabled=active||qDone;$('load-q').textContent=qDone?'準備完了':qReady?'切り替える':'読み込む';
-  $('load-t').disabled=active||tDone;$('load-t').textContent=tDone?'準備完了':tts.info?'切り替える':'読み込む';
+  for(const [id,busy,ready,has] of [['q',qBusy,qDone,qReady],['t',tBusy,tDone,Boolean(tts.info)],['a',aBusy,aReady,aReady]]){
+    $('load-'+id).hidden=busy;
+    $('load-'+id).disabled=active||busy||ready;
+    $('load-'+id).textContent=ready?'準備完了':has?'切り替える':'読み込む';
+    $('cancel-'+id).hidden=!busy;
+    $('progress-'+id).textContent=loads.get(id)?.note??'';
+  }
   $('q-current').textContent=qReady?'使用中：'+qName:'未読み込み';
   $('t-current').textContent=tts.info?'使用中：'+tName:'未読み込み';
-  for(const id of ['q-model','t-model','voice-choice','voice-name'])$(id).disabled=active;
+  for(const id of ['voice-choice','voice-name'])$(id).disabled=active;
+  for(const [id,busy] of [['q',qBusy],['t',tBusy]]){
+    $(id+'-model').disabled=active||busy;
+    $(id+'-file').disabled=active||busy;
+  }
   $('voice-preview').disabled=active||!tts.info||(Boolean(saved)&&!compatibleVoice(saved,tts.info));
   $('voice-delete').hidden=!saved;
   $('voice-delete').disabled=active;
   $('voice-record').disabled=voiceStop?false:active||!tts.info?.codec_sha256||!canCapture||!voiceStoreReady||savedVoices.length>=20;
   $('voice-record').textContent=voiceStop?'録音を終了して登録':'録音して登録';
   $('voice-cancel').hidden=!voiceStop;
-  $('load-a').disabled=active||aReady;$('load-a').textContent=aReady?'準備完了':'読み込む';
-  fileIds.forEach(id=>{$(id).disabled=active;});
 }
-async function withLoad(label,fn){
-  if(lock||turn||recording)return;
-  lock=true;sync();status(label+'を読み込み中…');
-  try{await fn();status(label+'の準備ができました。');}
-  catch(e){status(label+'を読み込めません：'+(e.message??e));}
-  finally{lock=false;sync();}
-}
-async function qLoad(file){
+const inputBusy=()=>Boolean(turn)||recording||lock;
+function qLoad(file){
+  if(inputBusy()||loads.get('q')?.running)return;
   const selected=LLMS.find(m=>m.id===$('q-model').value);
   const label=file?.name??selected.name;
-  await withLoad(label,async()=>{
-    qReady=false;
-    if(llm) await llm.exit().catch(()=>{});
-    llm=undefined;
+  const old=llm;llm=undefined;qReady=false;
+  return loads.start('q',label,async(signal,note)=>{
+    if(old)await old.exit().catch(()=>{});
+    signal.throwIfAborted();
     const [{Wllama,LoggerWithoutDebug},{default:url}]=await Promise.all([import('@wllama/wllama'),import('@wllama/wllama/esm/wasm/wllama.wasm?url')]);
+    signal.throwIfAborted();
     const next=new Wllama({default:new URL(url,location.href).href},{logger:LoggerWithoutDebug});
+    const stop=()=>{void next.exit().catch(()=>{});};
+    signal.addEventListener('abort',stop,{once:true});
     const config={n_ctx:1024,n_batch:128,n_gpu_layers:0,n_threads:threads};
     try{
       if(file) await next.loadModel([file],config);
-      else await next.loadModelFromUrl(selected.url,{...config,progressCallback:({loaded,total})=>{if(total)status(label+'を取得中 '+Math.min(100,Math.floor(100*loaded/total))+'%');}});
+      else await next.loadModelFromUrl(selected.url,{...config,signal,progressCallback:({loaded,total})=>{
+        if(total)note(label+'を取得中 '+Math.min(100,Math.floor(100*loaded/total))+'%');
+      }});
+      signal.throwIfAborted();
       if(!next.isModelLoaded())throw Error('モデルを起動できませんでした。');
       llm=next;qReady=true;qLoaded=file?null:selected.id;qName=label;
     }catch(e){await next.exit().catch(()=>{});throw e;}
+    finally{signal.removeEventListener('abort',stop);}
   });
 }
-async function tLoad(file){
+function tLoad(file){
+  if(inputBusy()||loads.get('t')?.running)return;
   const m=MODELS.find(x=>x.id===$('t-model').value);
   const label=file?.name??m.name;
-  await withLoad(label,async()=>{
-    const runtime=await fetch(import.meta.env.BASE_URL+'wasm/irodori-st.wasm',{method:'HEAD'});
-    if(!runtime.ok||!(runtime.headers.get('content-type')??'').includes('application/wasm'))
-      throw Error('WASMが未準備です。READMEの手順で準備してください。');
-    if(file){
-      if(file.size<1000000) throw Error('IrodoriのモデルGGUFを選択してください。');
-      sessionVoices.clear();await tts.open({kind:'file',file},'int8',threads);tLoaded=null;tName=label;announceVoice();
-      return;
-    }
-    const root=await navigator.storage.getDirectory();
-    const dir=await root.getDirectoryHandle(MODEL_DIR,{create:true});
-    let cached=false;
-    try {
-      const marker=await (await dir.getFileHandle(m.file+VERIFIED)).getFile();
-      const data=await (await dir.getFileHandle(m.file)).getFile();
-      cached=data.size===m.size && (await marker.text()).trim()===m.sha256;
-    } catch(e){if(e.name!=='NotFoundError')throw e;}
-    if(!cached)
-      await tts.download({...m,name:m.file},threads,(phase,done,total)=>status('Irodori '+(phase==='download'?'取得':'検証')+'中 '+(total?Math.min(100,Math.floor(100*done/total))+'%':''))).done;
-    sessionVoices.clear();
-    await tts.open({kind:'opfs',name:m.file},'int8',threads);
-    tLoaded=m.id;tName=label;announceVoice();
+  if(file&&file.size<1000000)return loads.start('t',label,()=>{throw Error('IrodoriのモデルGGUFを選択してください。');});
+  tts.stop();sessionVoices.clear();
+  return loads.start('t',label,async(signal,note)=>{
+    const stop=()=>tts.stop();
+    signal.addEventListener('abort',stop,{once:true});
+    try{
+      const runtime=await fetch(import.meta.env.BASE_URL+'wasm/irodori-st.wasm',{method:'HEAD',signal});
+      if(!runtime.ok||!(runtime.headers.get('content-type')??'').includes('application/wasm'))
+        throw Error('WASMが未準備です。READMEの手順で準備してください。');
+      let source;
+      if(file)source={kind:'file',file};
+      else{
+        const root=await navigator.storage.getDirectory();
+        const dir=await root.getDirectoryHandle(MODEL_DIR,{create:true});
+        let cached=false;
+        try {
+          const marker=await (await dir.getFileHandle(m.file+VERIFIED)).getFile();
+          const data=await (await dir.getFileHandle(m.file)).getFile();
+          cached=data.size===m.size && (await marker.text()).trim()===m.sha256;
+        } catch(e){if(e.name!=='NotFoundError')throw e;}
+        signal.throwIfAborted();
+        if(!cached)await tts.download({...m,name:m.file},threads,(phase,done,total)=>{
+          note('Irodori '+(phase==='download'?'取得':'検証')+'中 '+(total?Math.min(100,Math.floor(100*done/total))+'%':''));
+        }).done;
+        source={kind:'opfs',name:m.file};
+      }
+      signal.throwIfAborted();
+      note(label+'を起動中…');
+      await tts.open(source,'int8',threads);
+      signal.throwIfAborted();
+      tLoaded=file?null:m.id;tName=label;announceVoice();
+    }finally{signal.removeEventListener('abort',stop);}
   });
 }
 function createAsr(){
   const worker=new Worker(new URL('./haas.worker.js',import.meta.url),{type:'module'});
   let current;
   worker.onmessage=({data})=>{if(!current||data.id!==current.id)return;const p=current;current=undefined;data.error?p.reject(Error(data.error)):p.resolve(data);};
-  worker.onerror=()=>{current?.reject(Error('Haasの音声認識エンジンを起動できません。'));current=undefined;worker.terminate();aReady=false;haas=undefined;sync();};
+  const close=(error=new DOMException('読み込みをキャンセルしました。','AbortError'))=>{
+    current?.reject(error);current=undefined;worker.terminate();
+  };
+  worker.onerror=()=>{
+    close(Error('Haasの音声認識エンジンが停止しました。'));
+    if(haas===adapter){aReady=false;haas=undefined;sync();}
+  };
   let id=0;
-  return {request:(type,data,transfer=[])=>new Promise((resolve,reject)=>{if(current){reject(Error('音声認識中です。'));return;}current={id:++id,resolve,reject};worker.postMessage({type,id,...data},transfer);}),close:()=>worker.terminate()};
+  const adapter={request:(type,data,transfer=[])=>new Promise((resolve,reject)=>{if(current){reject(Error('音声認識中です。'));return;}current={id:++id,resolve,reject};worker.postMessage({type,id,...data},transfer);}),close};
+  return adapter;
 }
-async function prepareAsr(){
-  if(aReady)return;
-  const next=createAsr();
-  try{await next.request('init',{root:new URL('haas/',new URL(import.meta.env.BASE_URL,location.href)).href});haas=next;aReady=true;}
-  catch(e){next.close();throw e;}
+function aLoad(){
+  if(inputBusy()||aReady)return;
+  return loads.start('a','日本語音声認識',async signal=>{
+    const next=createAsr();
+    const stop=()=>next.close();
+    signal.addEventListener('abort',stop,{once:true});
+    try{
+      await next.request('init',{root:new URL('haas/',new URL(import.meta.env.BASE_URL,location.href)).href});
+      signal.throwIfAborted();haas=next;aReady=true;
+    }catch(e){next.close();throw e;}
+    finally{signal.removeEventListener('abort',stop);}
+  });
 }
-async function aLoad(){await withLoad('日本語音声認識',prepareAsr);}
 function line(role,body){
   $('empty')?.remove();
   const p=document.createElement('p');p.className='message '+role;
@@ -232,7 +273,9 @@ function announceVoice(){
     :savedVoices.length>=20?'登録は20件までです。新しく録音するには、不要な声を削除してください。'
     :'声を選んで試聴できます。選んだ声で次の返答を読み上げます。');
 }
-for(const [id,key] of [['q-model','q'],['t-model','t']])$(id).onchange=()=>{preference(key,$(id).value);sync();};
+for(const [id,load] of [['q',qLoad],['t',tLoad]])$(id+'-model').onchange=()=>{
+  manual.add(id);preference(id,$(id+'-model').value);void load();sync();
+};
 $('voice-choice').onchange=()=>{preference('voice',$('voice-choice').value);announceVoice();sync();};
 $('voice-preview').onclick=async()=>{
   if($('voice-preview').disabled)return;
@@ -292,11 +335,12 @@ $('voice-delete').onclick=async()=>{
   }catch(e){voiceStatus('声を削除できませんでした：'+(e.message??e));}
   finally{lock=false;sync();}
 };
-$('load-q').onclick=()=>void qLoad();
-$('load-t').onclick=()=>void tLoad();
-$('load-a').onclick=()=>void aLoad();
-$('q-file').onchange=e=>{const f=e.target.files[0];if(f) void qLoad(f);e.target.value='';};
-$('t-file').onchange=e=>{const f=e.target.files[0];if(f) void tLoad(f);e.target.value='';};
+for(const [id,load] of [['q',qLoad],['t',tLoad],['a',aLoad]]){
+  $('load-'+id).onclick=()=>{manual.add(id);void load();};
+  $('cancel-'+id).onclick=()=>{manual.add(id);loads.get(id)?.cancel();};
+}
+$('q-file').onchange=e=>{const f=e.target.files[0];if(f){manual.add('q');void qLoad(f);}e.target.value='';};
+$('t-file').onchange=e=>{const f=e.target.files[0];if(f){manual.add('t');void tLoad(f);}e.target.value='';};
 $('ask').onsubmit=e=>{e.preventDefault();const q=$('question').value.trim();if(!q||$('send').disabled)return;$('question').value='';void speak(q,performance.now());};
 $('stop').onclick=()=>{turn?.abort();sync();};
 $('clear').onclick=()=>{history=[];const node=document.createElement('p');node.id='empty';node.className='quiet';node.textContent='例えば「冬の星座で見つけやすいのは？」';$('conversation').replaceChildren(node);resetTimes();};
@@ -306,7 +350,7 @@ $('mic').onclick=async()=>{
   recording=true;sync();status('マイクを準備中…');
   try{
     speaker??=new Speaker();await speaker.enable();
-    if(!aReady){status('日本語音声認識を読み込み中…');await prepareAsr();}
+    if(!aReady)throw Error('日本語音声認識を読み込んでください。');
     status('マイクを準備中…');
     let started;
     const samples=await capture(speaker.ctx,stop=>{
@@ -327,3 +371,9 @@ $('mic').onclick=async()=>{
 };
 tts.onLost=e=>{sessionVoices.clear();status('読み上げエンジンが停止しました：'+e.message);sync();};
 sync();
+// Three independent models start without waiting for one another. Let the first
+// Pages service-worker activation settle before starting large transfers.
+void isolationReady.then(()=>{
+  if(willReload)return;
+  for(const [id,load] of [['q',qLoad],['t',tLoad],['a',aLoad]])if(!manual.has(id))void load();
+});

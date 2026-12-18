@@ -59,7 +59,12 @@ pred = graph([('token', 7, [1]), ('hist', 1, [2, 1, 960, 3]), ('mem', 1, [2, 1, 
 joint = graph([('audio', 1, [1, 640]), ('pred', 1, [1, 640])],
               [('id_dt', 7, [2], [299, 150])])
 qwen = """export class Wllama {
-  async loadModelFromUrl(){} isModelLoaded(){return true} async exit(){}
+  async loadModelFromUrl(_,o){
+    await new Promise((resolve,reject)=>{
+      o.signal.addEventListener('abort',()=>reject(o.signal.reason),{once:true});
+      setTimeout(resolve,900);
+    });
+  } isModelLoaded(){return true} async exit(){}
   async createChatCompletion(o) {
     const reply=o.messages.length>2 ? '会話の続きです。' : '冬ならオリオン座です。目印は三つ星です。';
     for (const content of reply) { if(o.abortSignal.aborted) return;
@@ -69,6 +74,7 @@ qwen = """export class Wllama {
 } export const LoggerWithoutDebug={};"""
 tts = """self.onmessage=({data:m})=>{
   const post=(type,more)=>self.postMessage({id:m.id,type,...more});
+  if(m.type==='download')setTimeout(()=>post('result',{value:{}}),1300);
   if(m.type==='open')post('result',{value:{sample_rate:24000}});
   else if(m.type==='synthesize'){
     setTimeout(()=>{post('audio',{samples:new Float32Array(1200)});
@@ -90,16 +96,6 @@ def run():
         page = context.new_page()
         errors = []
         page.on('pageerror', lambda e: errors.append(str(e)))
-        page.goto(ROOT)
-        expect(page.get_by_role('heading',name='星空ガイド')).to_be_visible()
-        expect(page.locator('#send')).to_be_disabled()
-        assert page.evaluate('crossOriginIsolated')
-        assert page.evaluate('document.documentElement.scrollWidth === window.innerWidth')
-        page.locator('#load-a').click()
-        expect(page.locator('#status')).to_contain_text('モデル未配置')
-        page.locator('#load-t').click()
-        expect(page.locator('#status')).to_contain_text('WASMが未準備')
-        page.reload()
         page.route('**/assets/esm-*.js', lambda r:r.fulfill(body=qwen,content_type='text/javascript'))
         page.route('**/assets/tts.worker-*.js', lambda r:r.fulfill(body=tts,content_type='text/javascript',headers=ISO))
         page.route('**/wasm/irodori-st.wasm',lambda r:r.fulfill(body=b'',content_type='application/wasm'))
@@ -108,11 +104,18 @@ def run():
         vocab=[''] * 3072
         vocab[299]='星'
         page.route('**/haas/vocab.txt',lambda r:r.fulfill(body='\n'.join(vocab)+'\n',content_type='text/plain'))
-        page.locator('#load-q').click()
-        expect(page.locator('#load-q')).to_have_text('準備完了')
-        page.locator('#t-file').set_input_files({'name':'fixture.gguf','mimeType':'application/octet-stream','buffer':b'0'*1000010})
-        expect(page.locator('#status')).to_have_text('Irodoriの準備ができました。')
-        page.locator('#load-a').click()
+        page.goto(ROOT)
+        expect(page.get_by_role('heading',name='星空ガイド')).to_be_visible()
+        expect(page.locator('#cancel-q')).to_be_visible()
+        expect(page.locator('#cancel-t')).to_be_visible()
+        assert page.evaluate('crossOriginIsolated')
+        assert page.evaluate('document.documentElement.scrollWidth === window.innerWidth')
+        page.locator('#cancel-q').click()
+        expect(page.locator('#q-model')).to_be_enabled()
+        expect(page.locator('#cancel-t')).to_be_visible()
+        page.locator('#q-model').select_option('0.6b')
+        expect(page.locator('#q-current')).to_contain_text('0.6B')
+        expect(page.locator('#t-current')).to_contain_text('Irodori')
         expect(page.locator('#load-a')).to_have_text('準備完了',timeout=20000)
         page.locator('#question').fill('冬の星座を教えて')
         page.locator('#send').click()
@@ -121,7 +124,7 @@ def run():
         expect(page.locator('#status')).to_have_text('次の質問をどうぞ。')
         page.locator('#mic').click()
         expect(page.locator('#mic')).to_have_text('録音を終了')
-        page.wait_for_timeout(450)
+        page.wait_for_timeout(550)
         page.locator('#mic').click()
         expect(page.locator('.you').last).to_contain_text('星', timeout=20000)
         expect(page.locator('#asrtime')).to_contain_text('ms')
@@ -131,7 +134,7 @@ def run():
         expect(page.locator('.message')).to_have_count(0)
         assert not errors, errors
         browser.close()
-    print('Chromium smoke passed: setup errors, text -> LLM/TTS mock, microphone -> real ORT/WASM fixture, context, timings, reset.')
+    print('Chromium smoke passed: individual cancellation, text -> LLM/TTS mock, microphone -> real ORT/WASM fixture, context, timings, reset.')
 
 
 if __name__=='__main__':

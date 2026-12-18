@@ -2,10 +2,10 @@
 <body><main><header><div class="eyebrow">ON-DEVICE VOICE LAB</div><h1>星空ガイド</h1><p>声で尋ねて、夜空の話を聞く。処理はこのブラウザの中で。</p></header>
 <section aria-label="モデル" class="panel">
 <div class="row"><h2>モデル</h2><span id="mode" class="pill"></span></div>
-<div class="models"><div><strong>返答生成</strong><label class="sr" for="q-model">返答生成モデルを選択</label><select id="q-model"></select><small id="q-current">未読み込み</small><button id="load-q">読み込む</button><label class="local">手元のGGUFを使う<input id="q-file" type="file" accept=".gguf"></label></div>
-<div><strong>読み上げ</strong><label class="sr" for="t-model">読み上げモデルを選択</label><select id="t-model"></select><small id="t-current">未読み込み</small><button id="load-t">読み込む</button><label class="local">手元のGGUFを使う<input id="t-file" type="file" accept=".gguf"></label></div>
-<div><strong>日本語音声認識</strong><small>Haas-ja · 端末内</small><button id="load-a">読み込む</button></div></div>
-<p class="quiet">初回のみモデルを取得します。録音や会話内容は外部に送信しません。会話はページを閉じると消えます。</p>
+<div class="models"><div><strong>返答生成</strong><label class="sr" for="q-model">返答生成モデルを選択</label><select id="q-model"></select><small id="q-current">未読み込み</small><button id="load-q">読み込む</button><button id="cancel-q" class="quiet-button" type="button" hidden>キャンセル</button><small id="progress-q" class="model-progress" role="status"></small><label class="local">手元のGGUFを使う<input id="q-file" type="file" accept=".gguf"></label></div>
+<div><strong>読み上げ</strong><label class="sr" for="t-model">読み上げモデルを選択</label><select id="t-model"></select><small id="t-current">未読み込み</small><button id="load-t">読み込む</button><button id="cancel-t" class="quiet-button" type="button" hidden>キャンセル</button><small id="progress-t" class="model-progress" role="status"></small><label class="local">手元のGGUFを使う<input id="t-file" type="file" accept=".gguf"></label></div>
+<div><strong>日本語音声認識</strong><small>Haas-ja · 端末内</small><button id="load-a">読み込む</button><button id="cancel-a" class="quiet-button" type="button" hidden>キャンセル</button><small id="progress-a" class="model-progress" role="status"></small></div></div>
+<p class="quiet">ページを開くと3つのモデルを並列で読み込みます。初回は標準構成で約3.4 GBです。変更したいモデルだけキャンセルできます。録音や会話内容は外部に送信しません。会話はページを閉じると消えます。</p>
 </section>
 <section class="panel" aria-label="読み上げの声">
 <div class="row"><h2>読み上げの声</h2></div>
@@ -20,6 +20,6 @@
 <label class="output"><input id="voice-out" type="checkbox" checked> 返答を読み上げる</label>
 <div class="row action"><button id="mic" aria-describedby="mic-hint" disabled>マイクで話す</button><button id="stop" disabled>返答を止める</button></div>
 <p id="mic-hint" class="quiet"></p>
-<p id="status" role="status">まず返答生成と読み上げを読み込んでください。</p>
+<p id="status" role="status">モデルの準備ができたら質問できます。</p>
 <div id="timings" class="stats" aria-label="処理時間"><span>音声認識 <b id="asrtime">—</b></span><span>LLM初出力 <b id="llmtime">—</b></span><span>読み上げ初出力 <b id="ttstime">—</b></span><span>入力終了 → 第一声 <b id="total">—</b></span></div>
 </section></main><script type="module" src="./src/main.js"></script></body></html>
