@@ -7,7 +7,7 @@ ort.env.wasm.numThreads=self.crossOriginIsolated ? 2 : 1;
 const tensor=(data,dims)=>new ort.Tensor('float32',data,dims);
 const scalar=(n)=>new ort.Tensor('int64',BigInt64Array.of(BigInt(n)),[1]);
 const modelUrl=(root,file)=>new URL(file,root).href;
-async function loadEncoder(root){
+async function loadEncoder(root,progress){
   const url=modelUrl(root,'encoder.parts.json');
   const response=await fetch(url);
   if(response.status===404) return modelUrl(root,'encoder.onnx');
@@ -16,20 +16,32 @@ async function loadEncoder(root){
   if(!Number.isSafeInteger(total)||total<1||total>800_000_000||!Array.isArray(parts)||!parts.length||parts.length>32)
     throw Error('音声認識モデルの一覧が不正です。');
   const model=new Uint8Array(total);
-  let offset=0;
+  let offset=0,last=-1;
+  const report=()=>{
+    const percent=Math.floor(100*offset/total);
+    if(percent!==last){last=percent;progress(offset,total);}
+  };
+  report();
+  const append=bytes=>{
+    if(offset+bytes.length>total)throw Error('音声認識モデルの容量が一致しません。');
+    model.set(bytes,offset);offset+=bytes.length;report();
+  };
   for(const part of parts){
     if(!/^encoder-[0-9]{2}\.part$/.test(part)) throw Error('音声認識モデルのファイル名が不正です。');
     const chunk=await fetch(modelUrl(root,part));
     if(!chunk.ok) throw Error('音声認識モデルの取得に失敗しました。再度お試しください。');
-    const bytes=new Uint8Array(await chunk.arrayBuffer());
-    if(offset+bytes.length>total)throw Error('音声認識モデルの容量が一致しません。');
-    model.set(bytes,offset);offset+=bytes.length;
+    if(!chunk.body){append(new Uint8Array(await chunk.arrayBuffer()));continue;}
+    const reader=chunk.body.getReader();
+    try{
+      for(;;){const {value,done}=await reader.read();if(done)break;append(value);}
+    }catch(e){await reader.cancel().catch(()=>{});throw e;}
+    finally{reader.releaseLock();}
   }
   if(offset!==total)throw Error('音声認識モデルの容量が一致しません。');
   return model;
 }
 let models;
-async function init(root) {
+async function init(root,progress) {
   const options={executionProviders:['wasm'],graphOptimizationLevel:'all'};
   const v=await fetch(modelUrl(root,'vocab.txt'));
   if(!v.ok) throw Error('Haasのモデル未配置。READMEの手順で追加してください。');
@@ -39,7 +51,9 @@ async function init(root) {
   const made=[];
   try{
     for(const f of ['encoder','predict','joint']) {
-      made.push(await ort.InferenceSession.create(f==='encoder'?await loadEncoder(root):modelUrl(root,f+'.onnx'),options));
+      const source=f==='encoder'?await loadEncoder(root,progress):modelUrl(root,f+'.onnx');
+      if(f==='encoder')progress(0,0);
+      made.push(await ort.InferenceSession.create(source,options));
     }
     return [...made,rows];
   }catch(e){await Promise.allSettled(made.map(s=>s.release()));throw e;}
@@ -73,7 +87,7 @@ self.onmessage=async({data})=>{
   if(busy){self.postMessage({id:data.id,error:'音声認識を処理中です。'});return;}
   busy=true;
   try{
-    if(data.type==='init') {models=init(data.root);await models;self.postMessage({id:data.id,ready:true});}
+    if(data.type==='init') {models=init(data.root,(loaded,total)=>self.postMessage({id:data.id,type:'progress',loaded,total}));await models;self.postMessage({id:data.id,ready:true});}
     else if(data.type==='transcribe'){if(!models)throw Error('Haasを先に読み込んでください。');self.postMessage({id:data.id,text:await transcribe(data.pcm)});}
   }catch(e){if(data.type==='init')models=undefined;self.postMessage({id:data.id,error:e.message??String(e)});}
   finally{busy=false;}

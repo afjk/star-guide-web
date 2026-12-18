@@ -90,7 +90,11 @@ function sync(){
     $('load-'+id).disabled=active||busy||ready;
     $('load-'+id).textContent=ready?'準備完了':has?'切り替える':'読み込む';
     $('cancel-'+id).hidden=!busy;
-    $('progress-'+id).textContent=loads.get(id)?.note??'';
+    const job=loads.get(id),bar=$('bar-'+id);
+    bar.hidden=!busy;
+    if(job?.percent==null)bar.removeAttribute('value');
+    else bar.value=job.percent;
+    $('progress-'+id).textContent=job?.note??'';
   }
   $('q-current').textContent=qReady?'使用中：'+qName:'未読み込み';
   $('t-current').textContent=tts.info?'使用中：'+tName:'未読み込み';
@@ -124,7 +128,10 @@ function qLoad(file){
     try{
       if(file) await next.loadModel([file],config);
       else await next.loadModelFromUrl(selected.url,{...config,signal,progressCallback:({loaded,total})=>{
-        if(total)note(label+'を取得中 '+Math.min(100,Math.floor(100*loaded/total))+'%');
+        if(total>0){
+          const percent=Math.min(100,Math.floor(100*loaded/total));
+          note(percent===100?label+'を起動中…':label+'を取得中 '+percent+'%',percent===100?null:percent);
+        }
       }});
       signal.throwIfAborted();
       if(!next.isModelLoaded())throw Error('モデルを起動できませんでした。');
@@ -159,7 +166,8 @@ function tLoad(file){
         } catch(e){if(e.name!=='NotFoundError')throw e;}
         signal.throwIfAborted();
         if(!cached)await tts.download({...m,name:m.file},threads,(phase,done,total)=>{
-          note('Irodori '+(phase==='download'?'取得':'検証')+'中 '+(total?Math.min(100,Math.floor(100*done/total))+'%':''));
+          const percent=total>0?Math.min(100,Math.floor(100*done/total)):null;
+          note('Irodori '+(phase==='download'?'取得':'検証')+'中'+(percent===null?'…':' '+percent+'%'),percent);
         }).done;
         source={kind:'opfs',name:m.file};
       }
@@ -174,7 +182,7 @@ function tLoad(file){
 function createAsr(){
   const worker=new Worker(new URL('./haas.worker.js',import.meta.url),{type:'module'});
   let current;
-  worker.onmessage=({data})=>{if(!current||data.id!==current.id)return;const p=current;current=undefined;data.error?p.reject(Error(data.error)):p.resolve(data);};
+  worker.onmessage=({data})=>{if(!current||data.id!==current.id)return;if(data.type==='progress'){current.progress?.(data);return;}const p=current;current=undefined;data.error?p.reject(Error(data.error)):p.resolve(data);};
   const close=(error=new DOMException('読み込みをキャンセルしました。','AbortError'))=>{
     current?.reject(error);current=undefined;worker.terminate();
   };
@@ -183,17 +191,22 @@ function createAsr(){
     if(haas===adapter){aReady=false;haas=undefined;sync();}
   };
   let id=0;
-  const adapter={request:(type,data,transfer=[])=>new Promise((resolve,reject)=>{if(current){reject(Error('音声認識中です。'));return;}current={id:++id,resolve,reject};worker.postMessage({type,id,...data},transfer);}),close};
+  const adapter={request:(type,data,transfer=[],progress)=>new Promise((resolve,reject)=>{if(current){reject(Error('音声認識中です。'));return;}current={id:++id,resolve,reject,progress};worker.postMessage({type,id,...data},transfer);}),close};
   return adapter;
 }
 function aLoad(){
   if(inputBusy()||aReady)return;
-  return loads.start('a','日本語音声認識',async signal=>{
+  return loads.start('a','日本語音声認識',async (signal,note)=>{
     const next=createAsr();
     const stop=()=>next.close();
     signal.addEventListener('abort',stop,{once:true});
     try{
-      await next.request('init',{root:new URL('haas/',new URL(import.meta.env.BASE_URL,location.href)).href});
+      await next.request('init',{root:new URL('haas/',new URL(import.meta.env.BASE_URL,location.href)).href},[],data=>{
+        if(data.total>0){
+          const percent=Math.floor(100*data.loaded/data.total);
+          note('音声認識モデルを取得中 '+percent+'%',percent);
+        }else note('音声認識エンジンを起動中…');
+      });
       signal.throwIfAborted();haas=next;aReady=true;
     }catch(e){next.close();throw e;}
     finally{signal.removeEventListener('abort',stop);}

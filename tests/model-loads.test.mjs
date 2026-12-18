@@ -39,3 +39,22 @@ test('cancel aborts only that job and stale progress cannot overwrite retry',asy
   assert.equal(models.get('q').note,'準備完了');
   other.resolve();await models.get('t').done;
 });
+
+test('reported percentages are numeric, bounded, and cleared by cancellation',async()=>{
+  const models=new ModelLoads(()=>{});
+  const gate=deferred();
+  let update;
+  models.start('t','test',(_,note)=>{update=note;return gate.promise;});
+  await tick();
+  assert.equal(models.get('t').percent,null);
+  update('取得中',24.9);
+  assert.equal(models.get('t').percent,24);
+  update('検証中',101);
+  assert.equal(models.get('t').percent,100);
+  update('起動中');
+  assert.equal(models.get('t').percent,null);
+  models.get('t').cancel();
+  update('stale',70);
+  assert.equal(models.get('t').percent,null);
+  gate.resolve();await models.get('t').done;
+});

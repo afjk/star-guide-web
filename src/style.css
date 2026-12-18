@@ -4,3 +4,5 @@
 select{font:inherit;min-width:0;max-width:100%;background:#0c1424;color:inherit;border:1px solid #556680;border-radius:7px;padding:7px}select:focus-visible{outline:3px solid #a3c6ff;outline-offset:2px}.models select,.models #q-current,.models #t-current{grid-column:1/-1;width:100%;overflow-wrap:anywhere}.voice-controls{margin-top:10px;flex-wrap:wrap;justify-content:flex-start}.voice-controls select{max-width:100%}#voice-status{min-height:1.4em}
 
 .models .model-progress{grid-column:1/-1;overflow-wrap:anywhere}.models button[id^="cancel-"]{grid-column:1/-1;grid-row:auto}.models button[id^="load-"][hidden],.models button[id^="cancel-"][hidden]{display:none}
+
+.model-bar{grid-column:1/-1;width:100%;min-width:0;height:8px;accent-color:#8bc5ff}.model-bar[hidden]{display:none}.model-progress{min-height:1.25em}
