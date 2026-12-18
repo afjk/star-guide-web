@@ -87,7 +87,7 @@ self.onmessage=async({data})=>{
   if(busy){self.postMessage({id:data.id,error:'音声認識を処理中です。'});return;}
   busy=true;
   try{
-    if(data.type==='init') {models=init(data.root,(loaded,total)=>self.postMessage({id:data.id,type:'progress',loaded,total}));await models;self.postMessage({id:data.id,ready:true});}
+    if(data.type==='init') {ort.env.wasm.numThreads=self.crossOriginIsolated&&data.threads===2?2:1;models=init(data.root,(loaded,total)=>self.postMessage({id:data.id,type:'progress',loaded,total}));await models;self.postMessage({id:data.id,ready:true});}
     else if(data.type==='transcribe'){if(!models)throw Error('Haasを先に読み込んでください。');self.postMessage({id:data.id,text:await transcribe(data.pcm)});}
   }catch(e){if(data.type==='init')models=undefined;self.postMessage({id:data.id,error:e.message??String(e)});}
   finally{busy=false;}

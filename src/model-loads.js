@@ -18,6 +18,7 @@ export class ModelLoads {
     job.cancel=()=>{
       if(!current()||!job.running)return;
       controller.abort();
+      job.outcome='cancelled';
       job.running=false;
       job.percent=null;
       job.note='キャンセルしました。モデルを選べます。';
@@ -29,9 +30,11 @@ export class ModelLoads {
       controller.signal.throwIfAborted();
       return operation(controller.signal,note);
     }).then(()=>{
+      if(current())job.outcome='ready';
       note('準備完了',100);
     },error=>{
-      note('読み込めません：'+(error?.message??String(error)));
+      if(current())job.outcome='error';
+      note(String(error?.message??error));
     }).finally(()=>{
       if(!current())return;
       job.running=false;

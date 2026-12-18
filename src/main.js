@@ -1,4 +1,5 @@
 import {ModelLoads} from './model-loads.js';
+import {loadBadge,loadMarker,startupPolicy} from './startup.js';
 import {MODEL_DIR,VERIFIED} from './irodori/worker/protocol.ts';
 import {Engine,canThread} from './irodori/engine.ts';
 import {MODELS} from './irodori/models.ts';
@@ -7,14 +8,25 @@ import {compatibleVoice,voiceInput,voicesRequest} from './voice-store.js';
 import {Speaker,capture} from './audio.js';
 import {messages,Sentences,boundedThreads} from './conversation.js';
 const $=id=>document.getElementById(id);
+const sessionRead=key=>{try{return sessionStorage.getItem(key);}catch{return null;}};
+const sessionMark=(key,value)=>{try{if(value)sessionStorage.setItem(key,'1');else sessionStorage.removeItem(key);}catch{}};
+const startup=startupPolicy({
+  userAgent:navigator.userAgent,platform:navigator.platform,touch:navigator.maxTouchPoints,
+  interrupted:sessionRead(loadMarker)==='1',manual:new URLSearchParams(location.search).get('manual')==='1',
+});
+$('startup-hint').textContent=startup.recovery
+  ? '自動読み込みは停止中です。必要なモデルを「読み込む」で1つずつ選べます。'
+  :startup.mobile?'iPhone・iPad向けの軽量起動。最初は0.6Bで文字会話を準備します。読み上げ・音声認識は必要な場合だけ読み込んでください。'
+  :'3つのモデルを並列で準備します。初回の標準構成は約3.4 GB。変更したいモデルだけキャンセルできます。';
+if(startup.mobile||startup.recovery)$('voice-out').checked=false;
 // Pages cannot set COOP/COEP itself. Upgrade only this project's scope.
 let willReload=false, isolationReady=Promise.resolve();
-if (!crossOriginIsolated && navigator.serviceWorker && !sessionStorage.getItem('star-coi-attempt')) {
+if (!startup.mobile && !startup.recovery && !crossOriginIsolated && navigator.serviceWorker && !sessionRead('star-coi-attempt')) {
   let settleIsolation;
   isolationReady=new Promise(resolve=>{settleIsolation=resolve;setTimeout(resolve,1500);});
   const reload = () => {
-    if (sessionStorage.getItem('star-coi-attempt')) return;
-    sessionStorage.setItem('star-coi-attempt','1');
+    if (sessionRead('star-coi-attempt')) return;
+    sessionMark('star-coi-attempt',true);
     willReload=true;settleIsolation();location.reload();
   };
   navigator.serviceWorker.addEventListener('controllerchange',reload,{once:true});
@@ -22,7 +34,7 @@ if (!crossOriginIsolated && navigator.serviceWorker && !sessionStorage.getItem('
     if (navigator.serviceWorker.controller) reload();
   }).catch(()=>settleIsolation());
 }
-const threads=boundedThreads(canThread(),navigator.hardwareConcurrency);
+const threads=startup.mobile||startup.recovery?1:boundedThreads(canThread(),navigator.hardwareConcurrency);
 const status=(msg)=>{$('status').textContent=msg;};
 $('mode').textContent=threads>1?'ローカル CPU · '+threads+'スレッド':'ローカル CPU · 1スレッド';
 const tts=new Engine();
@@ -39,7 +51,7 @@ function options(el,entries,selected){
   el.replaceChildren(...entries.map(({id,name})=>new Option(name,id)));
   el.value=entries.some(x=>x.id===selected)?selected:entries[0]?.id??'';
 }
-options($('q-model'),LLMS.map(x=>({...x,name:`${x.name} · ${x.size}`})),preference('q')??'1.7b');
+options($('q-model'),LLMS.map(x=>({...x,name:`${x.name} · ${x.size}`})),startup.mobile||startup.recovery?'0.6b':(preference('q')??'1.7b'));
 options($('t-model'),MODELS.map(x=>({...x,name:`${x.name} · 約${(x.size/1e9).toFixed(2)} GB`})),preference('t'));
 function renderVoices(wanted=$('voice-choice').value||preference('voice')){
   options($('voice-choice'),[...PRESET_VOICES,...savedVoices.map(v=>({id:v.id,name:`${v.name}（録音）`}))],wanted);
@@ -61,13 +73,15 @@ void voicesRequest('readonly',store=>store.getAll()).then(rows=>{
   voiceStoreReady=true;renderVoices(preference('voice'));announceVoice();sync();
 }).catch(()=>{voiceStatus('このブラウザでは録音した声を保存できません。合成ボイスは利用できます。');sync();});
 const loads=new ModelLoads(sync);
-const manual=new Set();
+const manual=new Set(), chosenFiles=new Map();
 const voiceOut=()=>$('voice-out').checked;
 function sync(){
   const active=Boolean(turn)||recording||lock;
   const qBusy=Boolean(loads.get('q')?.running);
   const tBusy=Boolean(loads.get('t')?.running);
   const aBusy=Boolean(loads.get('a')?.running);
+  const anyLoading=qBusy||tBusy||aBusy;
+  sessionMark(loadMarker,anyLoading||active);
   const saved=savedVoices.find(v=>v.id===$('voice-choice').value);
   const voiceMismatch=voiceOut()&&Boolean(tts.info)&&Boolean(saved)&&!compatibleVoice(saved,tts.info);
   $('send').disabled=active||!qReady||(voiceOut()&&!tts.info)||voiceMismatch;
@@ -86,22 +100,27 @@ function sync(){
   const qDone=qReady&&qLoaded===$('q-model').value;
   const tDone=Boolean(tts.info)&&tLoaded===$('t-model').value;
   for(const [id,busy,ready,has] of [['q',qBusy,qDone,qReady],['t',tBusy,tDone,Boolean(tts.info)],['a',aBusy,aReady,aReady]]){
-    $('load-'+id).hidden=busy;
-    $('load-'+id).disabled=active||busy||ready;
-    $('load-'+id).textContent=ready?'準備完了':has?'切り替える':'読み込む';
+    const job=loads.get(id), badge=loadBadge({running:busy,outcome:job?.outcome,loaded:has}),chip=$('badge-'+id);
+    chip.dataset.state=badge.state;chip.textContent=badge.text;
+    $('load-'+id).hidden=busy||(ready&&badge.state!=='error');
+    $('load-'+id).disabled=active||busy||(ready&&badge.state!=='error')||((startup.mobile||startup.recovery)&&anyLoading);
+    $('load-'+id).textContent=badge.state==='error'?'再試行':ready?'準備完了':has?'切り替える':'読み込む';
     $('cancel-'+id).hidden=!busy;
-    const job=loads.get(id),bar=$('bar-'+id);
+    const bar=$('bar-'+id);
     bar.hidden=!busy;
     if(job?.percent==null)bar.removeAttribute('value');
     else bar.value=job.percent;
-    $('progress-'+id).textContent=job?.note??'';
+    const detail=$('progress-'+id);
+    detail.dataset.state=badge.state;
+    detail.textContent=badge.state==='ready'?'':job?.note??'';
   }
   $('q-current').textContent=qReady?'使用中：'+qName:'未読み込み';
   $('t-current').textContent=tts.info?'使用中：'+tName:'未読み込み';
   for(const id of ['voice-choice','voice-name'])$(id).disabled=active;
   for(const [id,busy] of [['q',qBusy],['t',tBusy]]){
-    $(id+'-model').disabled=active||busy;
-    $(id+'-file').disabled=active||busy;
+    const blocked=active||busy||((startup.mobile||startup.recovery)&&anyLoading);
+    $(id+'-model').disabled=blocked;
+    $(id+'-file').disabled=blocked;
   }
   $('voice-preview').disabled=active||!tts.info||(Boolean(saved)&&!compatibleVoice(saved,tts.info));
   $('voice-delete').hidden=!saved;
@@ -110,7 +129,8 @@ function sync(){
   $('voice-record').textContent=voiceStop?'録音を終了して登録':'録音して登録';
   $('voice-cancel').hidden=!voiceStop;
 }
-const inputBusy=()=>Boolean(turn)||recording||lock;
+const inputBusy=()=>Boolean(turn)||recording||lock||((startup.mobile||startup.recovery)&&
+  ['q','t','a'].some(id=>loads.get(id)?.running));
 function qLoad(file){
   if(inputBusy()||loads.get('q')?.running)return;
   const selected=LLMS.find(m=>m.id===$('q-model').value);
@@ -124,10 +144,10 @@ function qLoad(file){
     const next=new Wllama({default:new URL(url,location.href).href},{logger:LoggerWithoutDebug});
     const stop=()=>{void next.exit().catch(()=>{});};
     signal.addEventListener('abort',stop,{once:true});
-    const config={n_ctx:1024,n_batch:128,n_gpu_layers:0,n_threads:threads};
+    const config={n_ctx:startup.mobile?512:1024,n_batch:startup.mobile?64:128,n_gpu_layers:0,n_threads:threads};
     try{
       if(file) await next.loadModel([file],config);
-      else await next.loadModelFromUrl(selected.url,{...config,signal,progressCallback:({loaded,total})=>{
+      else await next.loadModelFromUrl(selected.url,{...config,signal,connections:startup.mobile?1:4,progressCallback:({loaded,total})=>{
         if(total>0){
           const percent=Math.min(100,Math.floor(100*loaded/total));
           note(percent===100?label+'を起動中…':label+'を取得中 '+percent+'%',percent===100?null:percent);
@@ -201,7 +221,7 @@ function aLoad(){
     const stop=()=>next.close();
     signal.addEventListener('abort',stop,{once:true});
     try{
-      await next.request('init',{root:new URL('haas/',new URL(import.meta.env.BASE_URL,location.href)).href},[],data=>{
+      await next.request('init',{root:new URL('haas/',new URL(import.meta.env.BASE_URL,location.href)).href,threads:Math.min(2,threads)},[],data=>{
         if(data.total>0){
           const percent=Math.floor(100*data.loaded/data.total);
           note('音声認識モデルを取得中 '+percent+'%',percent);
@@ -287,7 +307,7 @@ function announceVoice(){
     :'声を選んで試聴できます。選んだ声で次の返答を読み上げます。');
 }
 for(const [id,load] of [['q',qLoad],['t',tLoad]])$(id+'-model').onchange=()=>{
-  manual.add(id);preference(id,$(id+'-model').value);void load();sync();
+  manual.add(id);chosenFiles.delete(id);preference(id,$(id+'-model').value);void load();sync();
 };
 $('voice-choice').onchange=()=>{preference('voice',$('voice-choice').value);announceVoice();sync();};
 $('voice-preview').onclick=async()=>{
@@ -349,11 +369,11 @@ $('voice-delete').onclick=async()=>{
   finally{lock=false;sync();}
 };
 for(const [id,load] of [['q',qLoad],['t',tLoad],['a',aLoad]]){
-  $('load-'+id).onclick=()=>{manual.add(id);void load();};
+  $('load-'+id).onclick=()=>{manual.add(id);void load(chosenFiles.get(id));};
   $('cancel-'+id).onclick=()=>{manual.add(id);loads.get(id)?.cancel();};
 }
-$('q-file').onchange=e=>{const f=e.target.files[0];if(f){manual.add('q');void qLoad(f);}e.target.value='';};
-$('t-file').onchange=e=>{const f=e.target.files[0];if(f){manual.add('t');void tLoad(f);}e.target.value='';};
+$('q-file').onchange=e=>{const f=e.target.files[0];if(f){manual.add('q');chosenFiles.set('q',f);void qLoad(f);}e.target.value='';};
+$('t-file').onchange=e=>{const f=e.target.files[0];if(f){manual.add('t');chosenFiles.set('t',f);void tLoad(f);}e.target.value='';};
 $('ask').onsubmit=e=>{e.preventDefault();const q=$('question').value.trim();if(!q||$('send').disabled)return;$('question').value='';void speak(q,performance.now());};
 $('stop').onclick=()=>{turn?.abort();sync();};
 $('clear').onclick=()=>{history=[];const node=document.createElement('p');node.id='empty';node.className='quiet';node.textContent='例えば「冬の星座で見つけやすいのは？」';$('conversation').replaceChildren(node);resetTimes();};
@@ -388,5 +408,6 @@ sync();
 // Pages service-worker activation settle before starting large transfers.
 void isolationReady.then(()=>{
   if(willReload)return;
-  for(const [id,load] of [['q',qLoad],['t',tLoad],['a',aLoad]])if(!manual.has(id))void load();
+  const starters={q:qLoad,t:tLoad,a:aLoad};
+  for(const id of startup.models)if(!manual.has(id))void starters[id]();
 });

@@ -6,3 +6,5 @@ select{font:inherit;min-width:0;max-width:100%;background:#0c1424;color:inherit;
 .models .model-progress{grid-column:1/-1;overflow-wrap:anywhere}.models button[id^="cancel-"]{grid-column:1/-1;grid-row:auto}.models button[id^="load-"][hidden],.models button[id^="cancel-"][hidden]{display:none}
 
 .model-bar{grid-column:1/-1;width:100%;min-width:0;height:8px;accent-color:#8bc5ff}.model-bar[hidden]{display:none}.model-progress{min-height:1.25em}
+
+.load-badge{grid-column:1/-1;justify-self:start;padding:2px 8px;border-radius:5px;font-size:.78rem;line-height:1.4;font-weight:650;background:#273246;color:#e0e7f2}.load-badge[data-state=busy]{background:#263e5e;color:#d7e9ff}.load-badge[data-state=ready]{background:#153d33;color:#b4f4d3}.load-badge[data-state=error]{background:#532831;color:#ffd2d7}.model-progress[data-state=error]{color:#ffd2d7}
