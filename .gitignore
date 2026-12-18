@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.upstream/
+public/wasm/*
+public/haas/*
+*.gguf
+*.onnx
+*.wav

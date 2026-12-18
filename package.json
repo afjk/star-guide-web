@@ -1,0 +1,1 @@
+{"name":"star-guide-web","version":"0.1.0","private":true,"type":"module","scripts":{"dev":"vite --strictPort","build":"vite build","preview":"vite preview --strictPort","test":"node --test tests/*.test.mjs"},"dependencies":{"@wllama/wllama":"4.1.0","onnxruntime-web":"1.31.1"},"devDependencies":{"vite":"7.3.1"}}

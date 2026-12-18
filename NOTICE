@@ -1,0 +1,11 @@
+Haas-ja v1.0: Third Intelligence, Inc. (Apache License 2.0).
+Haas-ja v1.0 Ternary: StudioYebisu (Apache License 2.0).
+ONNX exports in the haas-ja-onnx-v1 release are derived model files:
+ternary weights were expanded and exported as encoder, predictor and joint
+graphs and a text token vocabulary for ONNX Runtime Web.
+Original: https://huggingface.co/third-intelligence/Haas-ja-v1.0
+Ternary: https://huggingface.co/StudioYebisu-ship-it/Haas-ja-v1.0-Ternary
+
+The Irodori WASM runtime comes from the GitHub30/irodori-opus55 project.
+License information for the runtime and vendored browser adapter is in
+licenses/irodori-opus55.txt. See README for model and runtime credits.

@@ -1,0 +1,18 @@
+<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#0b1220"><title>星空ガイド | ローカル音声対話</title><link rel="stylesheet" href="./src/style.css"></head>
+<body><main><header><div class="eyebrow">ON-DEVICE VOICE LAB</div><h1>星空ガイド</h1><p>声で尋ねて、夜空の話を聞く。処理はこのブラウザの中で。</p></header>
+<section aria-label="モデル" class="panel">
+<div class="row"><h2>モデル</h2><span id="mode" class="pill"></span></div>
+<div class="models"><div><strong>返答生成</strong><small>Qwen3 1.7B · 4bit</small><button id="load-q">読み込む</button><label class="local">手元のGGUFを使う<input id="q-file" type="file" accept=".gguf"></label></div>
+<div><strong>読み上げ</strong><small>Irodori v5-Small-MF · 約1.65 GB</small><button id="load-t">読み込む</button><label class="local">手元のGGUFを使う<input id="t-file" type="file" accept=".gguf"></label></div>
+<div><strong>日本語音声認識</strong><small>Haas-ja · 端末内</small><button id="load-a">読み込む</button></div></div>
+<p class="quiet">初回のみモデルを取得します。音声と会話内容は外部に送信・保存しません。</p>
+</section>
+<section class="panel"><div class="row"><h2>会話</h2><button id="clear" class="quiet-button">履歴を消す</button></div>
+<div id="conversation" role="log" aria-label="会話履歴"><p class="quiet" id="empty">例えば「冬の星座で見つけやすいのは？」</p></div>
+<form id="ask"><label for="question" class="sr">質問</label><input id="question" maxlength="160" required placeholder="質問を入力…" autocomplete="off"><button id="send" type="submit" disabled>送る</button></form>
+<label class="output"><input id="voice-out" type="checkbox" checked> 返答を読み上げる</label>
+<div class="row action"><button id="mic" aria-describedby="mic-hint" disabled>マイクで話す</button><button id="stop" disabled>返答を止める</button></div>
+<p id="mic-hint" class="quiet"></p>
+<p id="status" role="status">まず返答生成と読み上げを読み込んでください。</p>
+<div id="timings" class="stats" aria-label="処理時間"><span>音声認識 <b id="asrtime">—</b></span><span>LLM初出力 <b id="llmtime">—</b></span><span>読み上げ初出力 <b id="ttstime">—</b></span><span>入力終了 → 第一声 <b id="total">—</b></span></div>
+</section></main><script type="module" src="./src/main.js"></script></body></html>
